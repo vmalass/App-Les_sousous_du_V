@@ -30,7 +30,7 @@
           <option value="">1 € et 2 €</option><option value="1">1 €</option><option value="2">2 €</option>
         </select>
         <select id="f-type" aria-label="Type">
-          <option value="">Tous types</option><option value="courante">Courante</option><option value="commemorative">Commémorative</option>
+          <option value="">Tous types</option><option value="courante">Courante</option><option value="commemorative">Commémorative</option><option value="commune">Commémorative commune</option>
         </select>
         <select id="f-statut" aria-label="Statut">
           <option value="">Toutes</option><option value="oui">Possédées</option><option value="non">Manquantes</option>
@@ -42,6 +42,11 @@
     <!-- SCAN -->
     <section id="view-scan" class="view">
       <p id="model-status" class="status">Le modèle de reconnaissance n'est pas encore chargé.</p>
+      <div class="filters scan-filters">
+        <select id="s-pays" aria-label="Pays de la pièce"><option value="">Pays : tous</option></select>
+        <select id="s-valeur" aria-label="Valeur de la pièce"><option value="">1 € ou 2 €</option><option value="1">1 €</option><option value="2">2 €</option></select>
+      </div>
+      <p class="hint">Si tu connais le pays ou la valeur, choisis-les : la reconnaissance sera plus sûre.</p>
       <div class="scan-modes">
         <button id="btn-cam" class="primary">Scanner une pièce</button>
         <label class="button secondary" for="file-multi">Photo de plusieurs pièces</label>
@@ -81,10 +86,9 @@
 
       <h2>Catalogue</h2>
       <p id="cat-info"></p>
-      <div class="row"><button id="btn-reindex" class="secondary">Recalculer les empreintes des photos</button></div>
 
       <h2>Crédits des photos</h2>
-      <p>Photos de Wikimedia Commons, chargées depuis leur site d'origine. Licence et auteur indiqués sur la fiche de chaque pièce.</p>
+      <p>Liste des pièces et photos : site de la Banque centrale européenne, chargées depuis ce site. Usage personnel.</p>
     </section>
   </main>
 

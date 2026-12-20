@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { loadModel, embed, cropCoin, detectCoins, referenceVectors, rank, MODEL_ID, CROP } from './vision.js';
+import { loadModel, embed, cropCoin, detectCoins, rank } from './vision.js';
 
 const $ = sel => document.querySelector(sel);
 const el = (tag, props = {}, ...kids) => {
@@ -36,12 +36,16 @@ async function init() {
   bindUI();
   renderAlbum();
   renderStats();
-  $('#cat-info').textContent = `${state.catalogue.length} pièces dans le catalogue de test (France). ${cat.note || ''}`;
+  state.embeddings = cat.embeddings || null;
+  $('#cat-info').textContent = `${state.catalogue.length} pièces, ${new Set(state.catalogue.map(p => p.code)).size} pays. Catalogue du ${cat.version}. ${cat.source || ''}`;
 }
 
 function fillCountryFilter() {
-  const pays = [...new Set(state.catalogue.map(p => p.pays))].sort();
-  for (const p of pays) $('#f-pays').append(el('option', { value: p, textContent: p }));
+  const pays = [...new Set(state.catalogue.map(p => p.pays))].sort((a, b) => a.localeCompare(b, 'fr'));
+  for (const p of pays) {
+    $('#f-pays').append(el('option', { value: p, textContent: p }));
+    $('#s-pays').append(el('option', { value: p, textContent: p }));
+  }
 }
 
 function bindUI() {
@@ -54,7 +58,6 @@ function bindUI() {
   $('#btn-export').addEventListener('click', exportAlbum);
   $('#file-import').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAlbum(f); });
   $('#btn-stats-reset').addEventListener('click', async () => { state.stats = { scans: [], multi: [] }; await db.set('stats', state.stats); renderStats(); });
-  $('#btn-reindex').addEventListener('click', async () => { state.index = null; await db.del(indexKey()); await ensureIndex(); });
   $('#detail').addEventListener('close', onDetailClose);
 }
 
@@ -76,12 +79,12 @@ function renderAlbum() {
     (!q || p.titre.toLowerCase().includes(q)) &&
     (!pays || p.pays === pays) &&
     (!val || String(p.valeur) === val) &&
-    (!type || p.type === type) &&
+    (!type || (type === 'commune' ? p.commune : p.type === type)) &&
     (!statut || (statut === 'oui') === state.album.has(p.id)));
   const grid = $('#grid');
   grid.replaceChildren(...list.map(p => {
     const card = el('div', { className: 'card' + (state.album.has(p.id) ? ' owned' : '') },
-      el('img', { src: thumb(p), alt: label(p), loading: 'lazy', crossOrigin: 'anonymous' }),
+      el('img', { src: thumb(p), alt: label(p), loading: 'lazy', decoding: 'async' }),
       el('div', { className: 't', textContent: `${p.valeur} € ${p.titre}` }),
       el('div', { className: 'y', textContent: [p.pays, p.annee].filter(Boolean).join(' · ') }));
     card.addEventListener('click', () => openDetail(p));
@@ -96,16 +99,14 @@ function openDetail(p) {
   detailId = p.id;
   $('#d-img').src = thumb(p);
   $('#d-title').textContent = label(p);
-  const typ = p.type === 'commemorative' ? 'Commémorative' : 'Courante';
+  const typ = p.type === 'commemorative' ? (p.commune ? 'Commémorative commune' : 'Commémorative') : 'Courante';
   $('#d-meta').textContent = [p.pays, typ, p.annee].filter(Boolean).join(' · ');
   const owned = state.album.get(p.id);
   $('#d-toggle').textContent = owned ? 'Retirer de mon album' : 'Je l’ai';
   const cr = $('#d-credits');
   cr.replaceChildren();
   if (owned) cr.append(`Ajoutée le ${new Date(owned.ajout).toLocaleDateString('fr-FR')}. `);
-  (p.images || []).forEach((im, i) => {
-    cr.append(i ? ' · ' : 'Photo : ', el('a', { href: im.page, target: '_blank', rel: 'noopener', textContent: `${im.auteur}, ${im.licence}` }));
-  });
+  cr.append('Photo : ', el('a', { href: 'https://www.ecb.europa.eu/euro/coins/html/index.fr.html', target: '_blank', rel: 'noopener', textContent: 'Banque centrale européenne' }));
   $('#detail').showModal();
 }
 
@@ -162,23 +163,6 @@ async function importAlbum(file) {
 // ---------- Index des photos de référence ----------
 function setStatus(t) { $('#model-status').textContent = t; }
 
-function indexKey() {
-  const srcs = state.catalogue.flatMap(p => p.images.map(i => p.id + i.src)).join('|');
-  let h = 0;
-  for (let i = 0; i < srcs.length; i++) h = (h * 31 + srcs.charCodeAt(i)) | 0;
-  return `index:${MODEL_ID}:${h}`;
-}
-
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('image ' + src));
-    img.src = src;
-  });
-}
-
 let indexing = null;
 function ensureIndex() {
   if (state.index) return Promise.resolve(state.index);
@@ -186,31 +170,50 @@ function ensureIndex() {
   return indexing;
 }
 
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image illisible'));
+    img.src = src;
+  });
+}
+
+// Empreintes des photos du catalogue, calculées à l'avance (tools/embed.mjs) et stockées en int8.
 async function buildIndex() {
-  await loadModel(setStatus);
-  const key = indexKey();
-  const cached = await db.get(key);
-  if (cached) {
-    state.index = cached;
-    setStatus(`Prêt. ${new Set(cached.map(c => c.id)).size} pièces reconnaissables.`);
-    return cached;
-  }
-  const index = [];
-  const jobs = state.catalogue.flatMap(p => p.images.map(im => ({ id: p.id, src: im.src })));
-  let done = 0, fails = 0;
-  for (const j of jobs) {
-    setStatus(`Analyse des photos du catalogue : ${done + 1} / ${jobs.length}…`);
-    try {
-      const img = await loadImage(j.src);
-      index.push({ id: j.id, vecs: referenceVectors(img) });
-    } catch (e) { fails++; console.warn(e); }
-    done++;
-    await new Promise(r => setTimeout(r, 0));
-  }
+  const e = state.embeddings;
+  if (!e) throw new Error('Empreintes du catalogue absentes.');
+  const [, buf] = await Promise.all([
+    loadModel(setStatus),
+    fetch(e.file).then(r => { if (!r.ok) throw new Error('empreintes introuvables'); return r.arrayBuffer(); }),
+  ]);
+  const q = new Int8Array(buf);
+  const per = e.rotations * e.dim;
+  const index = e.index.map(([id], row) => {
+    const vecs = [];
+    for (let r = 0; r < e.rotations; r++) {
+      const v = new Float32Array(e.dim);
+      let n = 0;
+      for (let d = 0; d < e.dim; d++) { const x = q[row * per + r * e.dim + d]; v[d] = x; n += x * x; }
+      n = Math.sqrt(n) || 1;
+      for (let d = 0; d < e.dim; d++) v[d] /= n;
+      vecs.push(v);
+    }
+    return { id, vecs };
+  });
   state.index = index;
-  if (!fails) await db.set(key, index);
-  setStatus(`Prêt. ${new Set(index.map(c => c.id)).size} pièces reconnaissables` + (fails ? ` (${fails} photos non chargées, réessaie avec internet).` : '.'));
+  setStatus(`Prêt. ${new Set(index.map(c => c.id)).size} pièces reconnaissables.`);
   return index;
+}
+
+// Restreint la recherche au pays et à la valeur choisis dans l'écran Scanner (facultatif).
+function scanIndex(index) {
+  const pays = $('#s-pays').value, val = $('#s-valeur').value;
+  if (!pays && !val) return index;
+  return index.filter(r => {
+    const p = state.byId.get(r.id);
+    return p && (!pays || p.pays === pays) && (!val || String(p.valeur) === val);
+  });
 }
 
 // ---------- Scan d'une pièce ----------
@@ -253,7 +256,7 @@ async function shootSingle() {
   stopCamera();
   const index = await ensureIndex();
   const crop = cropCoin(frame, circle.cx, circle.cy, circle.r);
-  const cands = rank(embed(crop), index);
+  const cands = rank(embed(crop), scanIndex(index));
   frame.width = frame.height = 0; // libère l'image
   const box = $('#results');
   box.replaceChildren(resultCard(crop, cands, { single: true }));
@@ -284,7 +287,7 @@ async function scanMulti(file) {
 
   const items = coins.map(c => {
     const crop = cropCoin(img, c.cx, c.cy, c.r);
-    return { crop, cands: rank(embed(crop), index) };
+    return { crop, cands: rank(embed(crop), scanIndex(index)) };
   });
 
   const actual = el('input', { type: 'number', min: 0, max: 99, placeholder: 'ex. 10', style: 'width:90px' });
@@ -336,7 +339,7 @@ function resultCard(crop, cands, { single = false, num = null } = {}) {
   const candEls = cands.map((c, i) => {
     const p = state.byId.get(c.id);
     const ce = el('div', { className: 'cand' + (i === 0 ? ' sel' : '') },
-      el('img', { src: thumb(p), alt: label(p), crossOrigin: 'anonymous' }),
+      el('img', { src: thumb(p), alt: label(p), loading: 'lazy' }),
       el('div', { textContent: `${p.valeur} € ${p.titre}` }),
       el('div', { className: 's', textContent: `${Math.round(c.score * 100)} %` }));
     ce.addEventListener('click', () => {

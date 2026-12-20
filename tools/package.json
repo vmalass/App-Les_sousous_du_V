@@ -1,0 +1,15 @@
+{
+  "name": "sousous-tools",
+  "private": true,
+  "type": "module",
+  "description": "Construit le catalogue (liste BCE) et les empreintes de reconnaissance.",
+  "scripts": {
+    "catalogue": "node build-catalogue.mjs",
+    "embed": "node embed.mjs"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.65",
+    "@tensorflow/tfjs-node": "^4.22.0",
+    "cheerio": "^1.0.0"
+  }
+}

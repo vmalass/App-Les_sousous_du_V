@@ -1,12 +1,12 @@
 // Service worker : l'app marche hors ligne et se met à jour à la prochaine ouverture.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `shell-${VERSION}`;
 const RUNTIME = 'runtime-v1';
-const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/vision.js', 'js/db.js',
-  'catalogue.json', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/vision.js', 'js/detect-core.js', 'js/db.js',
+  'catalogue.json', 'embeddings.bin', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'lib/tf.min.js', 'lib/mobilenet.min.js', 'model/model.json', 'model/group1-shard1of4', 'model/group1-shard2of4', 'model/group1-shard3of4', 'model/group1-shard4of4'];
-// Photos du catalogue (Wikimedia Commons), mises en cache après le premier chargement.
-const RUNTIME_HOSTS = ['thumb.wikimedia.org', 'upload.wikimedia.org'];
+// Photos du catalogue (site de la BCE), mises en cache après le premier chargement.
+const RUNTIME_HOSTS = ['www.ecb.europa.eu', 'ecb.europa.eu'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

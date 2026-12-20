@@ -1,0 +1,54 @@
+name: Publier l'app
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 4 1 * *'   # le 1er de chaque mois : récupère les nouvelles pièces
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - name: Installer les outils
+        working-directory: tools
+        run: npm ci
+      - name: Construire le catalogue (liste BCE)
+        working-directory: tools
+        run: node build-catalogue.mjs ../catalogue.json
+      - name: Calculer les empreintes de reconnaissance
+        working-directory: tools
+        run: node embed.mjs ../catalogue.json ../embeddings.bin
+      - name: Préparer le site
+        run: |
+          mkdir _site
+          cp -r index.html style.css sw.js manifest.webmanifest catalogue.json embeddings.bin js lib model icons _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
