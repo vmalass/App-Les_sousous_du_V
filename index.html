@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Les sousous du V</title>
+  <meta name="theme-color" content="#1f3a5f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Sousous du V">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Les sousous du V</h1>
+    <p id="progress" class="progress"></p>
+  </header>
+
+  <main>
+    <!-- ALBUM -->
+    <section id="view-album" class="view active">
+      <div class="filters">
+        <input id="f-text" type="search" placeholder="Rechercher un thème…" aria-label="Rechercher">
+        <select id="f-pays" aria-label="Pays"><option value="">Tous pays</option></select>
+        <select id="f-valeur" aria-label="Valeur">
+          <option value="">1 € et 2 €</option><option value="1">1 €</option><option value="2">2 €</option>
+        </select>
+        <select id="f-type" aria-label="Type">
+          <option value="">Tous types</option><option value="courante">Courante</option><option value="commemorative">Commémorative</option>
+        </select>
+        <select id="f-statut" aria-label="Statut">
+          <option value="">Toutes</option><option value="oui">Possédées</option><option value="non">Manquantes</option>
+        </select>
+      </div>
+      <div id="grid" class="grid"></div>
+    </section>
+
+    <!-- SCAN -->
+    <section id="view-scan" class="view">
+      <p id="model-status" class="status">Le modèle de reconnaissance n'est pas encore chargé.</p>
+      <div class="scan-modes">
+        <button id="btn-cam" class="primary">Scanner une pièce</button>
+        <label class="button secondary" for="file-multi">Photo de plusieurs pièces</label>
+        <input id="file-multi" type="file" accept="image/*" capture="environment" hidden>
+      </div>
+
+      <div id="cam-box" class="cam-box" hidden>
+        <div class="vp">
+          <video id="video" playsinline muted autoplay></video>
+          <div class="guide"></div>
+        </div>
+        <div class="cam-actions">
+          <button id="btn-shoot" class="primary">Identifier</button>
+          <button id="btn-cam-stop" class="secondary">Fermer</button>
+        </div>
+        <p class="hint">Place la face nationale dans le cercle, sur un fond uni, sans reflet.</p>
+      </div>
+
+      <div id="results"></div>
+    </section>
+
+    <!-- REGLAGES -->
+    <section id="view-settings" class="view">
+      <h2>Sauvegarde</h2>
+      <p>L'album est enregistré uniquement sur ce téléphone. Exporte-le de temps en temps (Fichiers, iCloud Drive…).</p>
+      <div class="row">
+        <button id="btn-export" class="primary">Exporter l'album</button>
+        <label class="button secondary" for="file-import">Importer un fichier</label>
+        <input id="file-import" type="file" accept="application/json,.json" hidden>
+      </div>
+      <p id="save-status" class="status"></p>
+
+      <h2>Mesures du prototype</h2>
+      <p>Chaque pièce confirmée après un scan est comptée ici, pour vérifier le critère : la bonne pièce dans les 5 propositions pour 45 pièces sur 50.</p>
+      <div id="stats" class="stats"></div>
+      <div class="row"><button id="btn-stats-reset" class="secondary">Remettre les mesures à zéro</button></div>
+
+      <h2>Catalogue</h2>
+      <p id="cat-info"></p>
+      <div class="row"><button id="btn-reindex" class="secondary">Recalculer les empreintes des photos</button></div>
+
+      <h2>Crédits des photos</h2>
+      <p>Photos de Wikimedia Commons, chargées depuis leur site d'origine. Licence et auteur indiqués sur la fiche de chaque pièce.</p>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="album" class="active">Album</button>
+    <button data-view="scan">Scanner</button>
+    <button data-view="settings">Réglages</button>
+  </nav>
+
+  <dialog id="detail">
+    <form method="dialog" class="detail">
+      <img id="d-img" alt="">
+      <h3 id="d-title"></h3>
+      <p id="d-meta"></p>
+      <button id="d-toggle" value="toggle" class="primary"></button>
+      <p id="d-credits" class="credits"></p>
+      <button value="close" class="secondary">Fermer</button>
+    </form>
+  </dialog>
+
+  <script src="lib/tf.min.js" defer></script>
+  <script src="lib/mobilenet.min.js" defer></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

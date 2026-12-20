@@ -1,0 +1,41 @@
+// Service worker : l'app marche hors ligne et se met à jour à la prochaine ouverture.
+const VERSION = 'v1';
+const SHELL = `shell-${VERSION}`;
+const RUNTIME = 'runtime-v1';
+const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/vision.js', 'js/db.js',
+  'catalogue.json', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'lib/tf.min.js', 'lib/mobilenet.min.js', 'model/model.json', 'model/group1-shard1of4', 'model/group1-shard2of4', 'model/group1-shard3of4', 'model/group1-shard4of4'];
+// Photos du catalogue (Wikimedia Commons), mises en cache après le premier chargement.
+const RUNTIME_HOSTS = ['thumb.wikimedia.org', 'upload.wikimedia.org'];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('shell-') && k !== SHELL).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin === location.origin) {
+    // Réseau d'abord (pour recevoir les mises à jour), cache si hors ligne.
+    e.respondWith(fetch(req).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(req, copy)); }
+      return res;
+    }).catch(() => caches.match(req, { ignoreSearch: true })));
+  } else if (RUNTIME_HOSTS.some(h => url.hostname === h || url.hostname.endsWith('.' + h))) {
+    // Cache d'abord : ces fichiers ne changent pas.
+    e.respondWith(caches.open(RUNTIME).then(async c => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res.ok || res.type === 'opaque') c.put(req, res.clone());
+      return res;
+    }));
+  }
+});

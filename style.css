@@ -1,0 +1,59 @@
+:root {
+  --bg: #f5f6f8; --card: #fff; --ink: #1b1f24; --muted: #5f6b7a;
+  --accent: #1f3a5f; --accent2: #c8a24a; --line: #dde2e8; --ok: #2e7d32;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+.topbar { background: var(--accent); color: #fff; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
+.topbar h1 { margin: 0; font-size: 20px; }
+.progress { margin: 2px 0 0; font-size: 13px; opacity: .85; }
+main { padding: 12px; max-width: 900px; margin: 0 auto; }
+.view { display: none; } .view.active { display: block; }
+h2 { font-size: 17px; margin: 20px 0 6px; }
+.filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.filters input { grid-column: 1 / -1; }
+input, select { font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; width: 100%; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.card { background: var(--card); border-radius: 12px; padding: 8px; text-align: center; border: 2px solid transparent; cursor: pointer; }
+.card.owned { border-color: var(--accent2); }
+.card img, .card .ph { width: 84px; height: 84px; object-fit: contain; display: block; margin: 0 auto 4px; }
+.card:not(.owned) img { filter: grayscale(1); opacity: .45; }
+.card .t { font-size: 12px; line-height: 1.25; }
+.card .y { font-size: 11px; color: var(--muted); }
+button, .button { font: inherit; border: 0; border-radius: 10px; padding: 11px 14px; cursor: pointer; display: inline-block; text-align: center; }
+.primary { background: var(--accent); color: #fff; }
+.secondary { background: #e6eaf0; color: var(--ink); }
+button:disabled { opacity: .5; }
+.row, .scan-modes, .cam-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.scan-modes > * { flex: 1; }
+.status { color: var(--muted); font-size: 14px; }
+.cam-box { position: relative; margin: 12px 0; }
+.cam-box video { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px; background: #000; display: block; }
+.vp { position: relative; }
+.guide { position: absolute; inset: 15%; border: 3px dashed rgba(255,255,255,.9); border-radius: 50%; pointer-events: none; }
+.hint { font-size: 13px; color: var(--muted); }
+.res { background: var(--card); border-radius: 12px; padding: 10px; margin: 10px 0; }
+.res-head { display: flex; gap: 10px; align-items: center; }
+.res-head canvas, .res-head img.crop { width: 72px; height: 72px; border-radius: 50%; }
+.cands { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 8px; }
+.cand { background: #f0f2f5; border-radius: 10px; padding: 4px; font-size: 11px; text-align: center; border: 2px solid transparent; cursor: pointer; }
+.cand.sel { border-color: var(--accent); background: #e3ebf6; }
+.cand img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.cand .s { color: var(--muted); }
+.owned-tag { color: var(--ok); font-size: 12px; font-weight: 600; }
+.overview { width: 100%; border-radius: 12px; margin-top: 10px; }
+.stats { background: var(--card); border-radius: 12px; padding: 10px 12px; font-size: 15px; }
+.tabs { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabs button { flex: 1; background: none; border-radius: 0; padding: 14px 0; color: var(--muted); }
+.tabs button.active { color: var(--accent); font-weight: 600; }
+dialog { border: 0; border-radius: 16px; padding: 0; width: min(92vw, 420px); }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+.detail { padding: 16px; display: flex; flex-direction: column; gap: 8px; text-align: center; }
+.detail img { width: 180px; height: 180px; object-fit: contain; margin: 0 auto; }
+.detail h3 { margin: 4px 0 0; }
+.detail p { margin: 0; }
+.credits { font-size: 12px; color: var(--muted); }
+.credits a { color: var(--muted); }
+select.manual { margin-top: 8px; }
