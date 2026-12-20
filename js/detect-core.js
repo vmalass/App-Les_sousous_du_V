@@ -152,3 +152,41 @@ export function detectInPixels(px, w, h, s = 1, { minRadiusRatio = 0.04 } = {}) 
   return res;
 }
 
+
+// Prétraitement d'un recadrage 224×224 (RGBA, modifié sur place) avant le calcul d'empreinte.
+// 'eq'   : niveaux de gris égalisés dans le disque (gomme les différences d'éclairage et de teinte).
+// 'grad' : intensité des contours du relief (indépendante de la couleur du métal).
+// Mesuré sur 20 vraies photos de pièces françaises : la combinaison des deux fait mieux que l'image brute.
+export const MODES = ['eq', 'grad'];
+export function preprocess(px, mode, S = 224) {
+  const N = S * S, c = S / 2, R2 = (S / 2 - 4) ** 2;
+  const inside = new Uint8Array(N);
+  const L = new Float32Array(N);
+  for (let i = 0, j = 0; i < N; i++, j += 4) {
+    const x = (i % S) - c, y = ((i / S) | 0) - c;
+    inside[i] = x * x + y * y < R2 ? 1 : 0;
+    L[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+  }
+  const out = new Float32Array(N);
+  if (mode === 'eq') {
+    const h = new Uint32Array(256); let n = 0;
+    for (let i = 0; i < N; i++) if (inside[i]) { h[L[i] | 0]++; n++; }
+    const cdf = new Float32Array(256); let a = 0;
+    for (let i = 0; i < 256; i++) { a += h[i]; cdf[i] = a / (n || 1); }
+    for (let i = 0; i < N; i++) out[i] = inside[i] ? cdf[L[i] | 0] * 255 : 128;
+  } else {
+    const vals = [];
+    for (let y = 1; y < S - 1; y++) for (let x = 1; x < S - 1; x++) {
+      const i = y * S + x;
+      if (!inside[i]) continue;
+      const gx = L[i - S + 1] + 2 * L[i + 1] + L[i + S + 1] - L[i - S - 1] - 2 * L[i - 1] - L[i + S - 1];
+      const gy = L[i + S - 1] + 2 * L[i + S] + L[i + S + 1] - L[i - S - 1] - 2 * L[i - S] - L[i - S + 1];
+      out[i] = Math.hypot(gx, gy); vals.push(out[i]);
+    }
+    vals.sort((p, q) => p - q);
+    const mx = vals[Math.floor(vals.length * 0.98)] || 1;
+    for (let i = 0; i < N; i++) out[i] = Math.min(255, (out[i] / mx) * 255);
+  }
+  for (let i = 0, j = 0; i < N; i++, j += 4) { const v = out[i]; px[j] = px[j + 1] = px[j + 2] = v; px[j + 3] = 255; }
+  return px;
+}

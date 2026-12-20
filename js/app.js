@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { loadModel, embed, cropCoin, detectCoins, rank } from './vision.js';
+import { loadModel, embedModes, cropCoin, detectCoins, rank } from './vision.js';
 
 const $ = sel => document.querySelector(sel);
 const el = (tag, props = {}, ...kids) => {
@@ -188,18 +188,23 @@ async function buildIndex() {
     fetch(e.file).then(r => { if (!r.ok) throw new Error('empreintes introuvables'); return r.arrayBuffer(); }),
   ]);
   const q = new Int8Array(buf);
-  const per = e.rotations * e.dim;
+  const M = (e.modes || ['base']).length, R = e.rotations, D = e.dim, per = M * R * D;
   const index = e.index.map(([id], row) => {
-    const vecs = [];
-    for (let r = 0; r < e.rotations; r++) {
-      const v = new Float32Array(e.dim);
-      let n = 0;
-      for (let d = 0; d < e.dim; d++) { const x = q[row * per + r * e.dim + d]; v[d] = x; n += x * x; }
-      n = Math.sqrt(n) || 1;
-      for (let d = 0; d < e.dim; d++) v[d] /= n;
-      vecs.push(v);
+    const modes = [];
+    for (let m = 0; m < M; m++) {
+      const vecs = [];
+      for (let r = 0; r < R; r++) {
+        const off = row * per + (m * R + r) * D;
+        const v = new Float32Array(D);
+        let n = 0;
+        for (let d = 0; d < D; d++) { const x = q[off + d]; v[d] = x; n += x * x; }
+        n = Math.sqrt(n) || 1;
+        for (let d = 0; d < D; d++) v[d] /= n;
+        vecs.push(v);
+      }
+      modes.push(vecs);
     }
-    return { id, vecs };
+    return { id, modes };
   });
   state.index = index;
   setStatus(`Prêt. ${new Set(index.map(c => c.id)).size} pièces reconnaissables.`);
@@ -207,12 +212,13 @@ async function buildIndex() {
 }
 
 // Restreint la recherche au pays et à la valeur choisis dans l'écran Scanner (facultatif).
-function scanIndex(index) {
-  const pays = $('#s-pays').value, val = $('#s-valeur').value;
-  if (!pays && !val) return index;
+function scanIndex(index, f = {}) {
+  const pays = f.pays ?? $('#s-pays').value, val = f.valeur ?? $('#s-valeur').value, an = f.annee || '';
+  if (!pays && !val && !an) return index;
   return index.filter(r => {
     const p = state.byId.get(r.id);
-    return p && (!pays || p.pays === pays) && (!val || String(p.valeur) === val);
+    return p && (!pays || p.pays === pays) && (!val || String(p.valeur) === val) &&
+      (!an || (an === 'aucune' ? !p.annee : String(p.annee) === an));
   });
 }
 
@@ -256,10 +262,10 @@ async function shootSingle() {
   stopCamera();
   const index = await ensureIndex();
   const crop = cropCoin(frame, circle.cx, circle.cy, circle.r);
-  const cands = rank(embed(crop), scanIndex(index));
+  const qv = embedModes(crop);
   frame.width = frame.height = 0; // libère l'image
   const box = $('#results');
-  box.replaceChildren(resultCard(crop, cands, { single: true }));
+  box.replaceChildren(resultCard(crop, qv, index, { single: true }));
 }
 
 // ---------- Scan de plusieurs pièces ----------
@@ -287,11 +293,11 @@ async function scanMulti(file) {
 
   const items = coins.map(c => {
     const crop = cropCoin(img, c.cx, c.cy, c.r);
-    return { crop, cands: rank(embed(crop), scanIndex(index)) };
+    return { crop, qv: embedModes(crop) };
   });
 
   const actual = el('input', { type: 'number', min: 0, max: 99, placeholder: 'ex. 10', style: 'width:90px' });
-  const cards = items.map((it, i) => resultCard(it.crop, it.cands, { num: i + 1 }));
+  const cards = items.map((it, i) => resultCard(it.crop, it.qv, index, { num: i + 1 }));
   const addAll = el('button', { className: 'primary', textContent: 'Ajouter les pièces cochées' });
   addAll.addEventListener('click', async () => {
     let added = 0, measured = 0;
@@ -299,7 +305,7 @@ async function scanMulti(file) {
       const r = c._result();
       if (!r) continue;
       measured++;
-      state.stats.scans.push({ rank: r.rank, mode: 'multi', t: Date.now() });
+      state.stats.scans.push({ rank: r.rank, refined: r.refined, mode: 'multi', t: Date.now() });
       if (await addToAlbum(r.id)) added++;
     }
     const n = parseInt(actual.value, 10);
@@ -318,11 +324,11 @@ async function scanMulti(file) {
 }
 
 // ---------- Carte de résultat (commune aux deux modes) ----------
-function resultCard(crop, cands, { single = false, num = null } = {}) {
+// Les propositions se recalculent instantanément quand on précise le pays ou l'année lus sur la pièce.
+function resultCard(crop, qv, index, { single = false, num = null } = {}) {
   const card = el('div', { className: 'res' });
   const thumbImg = el('img', { className: 'crop', src: crop.toDataURL('image/jpeg', 0.8), alt: 'pièce scannée' });
-  let selected = cands[0] ? cands[0].id : null;
-  let chosenRank = cands[0] ? 1 : 0;
+  let cands = [], selected = null, chosenRank = 0;
   const keep = el('input', { type: 'checkbox', checked: true });
   const title = el('div');
   const updateTitle = () => {
@@ -335,45 +341,63 @@ function resultCard(crop, cands, { single = false, num = null } = {}) {
   const head = el('div', { className: 'res-head' }, thumbImg, title);
   if (!single) head.prepend(keep);
 
-  const grid = el('div', { className: 'cands' });
-  const candEls = cands.map((c, i) => {
-    const p = state.byId.get(c.id);
-    const ce = el('div', { className: 'cand' + (i === 0 ? ' sel' : '') },
-      el('img', { src: thumb(p), alt: label(p), loading: 'lazy' }),
-      el('div', { textContent: `${p.valeur} € ${p.titre}` }),
-      el('div', { className: 's', textContent: `${Math.round(c.score * 100)} %` }));
-    ce.addEventListener('click', () => {
-      selected = c.id; chosenRank = i + 1; manual.value = '';
-      candEls.forEach(x => x.classList.toggle('sel', x === ce));
-      updateTitle();
-    });
-    return ce;
-  });
-  grid.append(...candEls);
+  // Affiner : pays et année gravés sur la face nationale.
+  const fPays = el('select', { 'aria-label': 'Pays lu sur la pièce' }, el('option', { value: '', textContent: 'Pays : tous' }));
+  for (const o of $('#s-pays').options) if (o.value) fPays.append(el('option', { value: o.value, textContent: o.value }));
+  fPays.value = $('#s-pays').value;
+  const fAn = el('select', { 'aria-label': 'Année lue sur la pièce' }, el('option', { value: '', textContent: 'Année : toutes' }));
+  const years = [...new Set(state.catalogue.map(p => p.annee).filter(Boolean))].sort((a, b) => b - a);
+  for (const y of years) fAn.append(el('option', { value: String(y), textContent: String(y) }));
+  fAn.append(el('option', { value: 'aucune', textContent: 'Face courante (sans année)' }));
+  const refine = el('div', { className: 'filters refine' }, fPays, fAn);
 
+  const grid = el('div', { className: 'cands' });
   const manual = el('select', { className: 'manual' }, el('option', { value: '', textContent: 'Aucune ne convient : choisir dans la liste…' }));
-  for (const p of [...state.catalogue].sort((a, b) => label(a).localeCompare(label(b), 'fr'))) {
-    manual.append(el('option', { value: p.id, textContent: `${p.pays} · ${label(p)}` }));
+  for (const p of [...state.catalogue].sort((a, b) => (a.pays + label(a)).localeCompare(b.pays + label(b), 'fr'))) {
+    manual.append(el('option', { value: p.id, textContent: `${p.pays} · ${p.annee || ''} · ${label(p)}` }));
   }
+
+  const renderCands = () => {
+    cands = rank(qv, scanIndex(index, { pays: fPays.value, annee: fAn.value }));
+    selected = cands[0] ? cands[0].id : null;
+    chosenRank = cands[0] ? 1 : 0;
+    manual.value = '';
+    grid.replaceChildren(...cands.map((c, i) => {
+      const p = state.byId.get(c.id);
+      const ce = el('div', { className: 'cand' + (i === 0 ? ' sel' : '') },
+        el('img', { src: thumb(p), alt: label(p), loading: 'lazy' }),
+        el('div', { textContent: `${p.pays} ${p.annee || ''}` }),
+        el('div', { className: 's', textContent: `${p.valeur} € ${p.titre}`.slice(0, 40) }));
+      ce.addEventListener('click', () => {
+        selected = c.id; chosenRank = i + 1; manual.value = '';
+        grid.querySelectorAll('.cand').forEach(x => x.classList.toggle('sel', x === ce));
+        updateTitle();
+      });
+      return ce;
+    }));
+    updateTitle();
+  };
+  fPays.addEventListener('change', renderCands);
+  fAn.addEventListener('change', renderCands);
   manual.addEventListener('change', () => {
     if (!manual.value) return;
     selected = manual.value;
     const r = cands.findIndex(c => c.id === selected);
     chosenRank = r >= 0 ? r + 1 : 0;
-    candEls.forEach((x, i) => x.classList.toggle('sel', i === r));
+    grid.querySelectorAll('.cand').forEach((x, i) => x.classList.toggle('sel', i === r));
     updateTitle();
   });
 
-  card.append(head, grid, manual);
-  updateTitle();
-  card._result = () => (!single && !keep.checked) || !selected ? null : { id: selected, rank: chosenRank };
+  card.append(head, el('p', { className: 'hint', textContent: 'Pas la bonne ? Indique le pays et l’année gravés sur la pièce :' }), refine, grid, manual);
+  renderCands();
+  card._result = () => (!single && !keep.checked) || !selected ? null : { id: selected, rank: chosenRank, refined: !!(fPays.value || fAn.value) };
 
   if (single) {
     const ok = el('button', { className: 'primary', textContent: 'Valider et ajouter', style: 'margin-top:8px' });
     const again = el('button', { className: 'secondary', textContent: 'Scanner une autre pièce', style: 'margin:8px 0 0 8px' });
     ok.addEventListener('click', async () => {
       const r = card._result(); if (!r) return;
-      state.stats.scans.push({ rank: r.rank, mode: 'single', t: Date.now() });
+      state.stats.scans.push({ rank: r.rank, refined: r.refined, mode: 'single', t: Date.now() });
       await db.set('stats', state.stats);
       renderStats();
       const added = await addToAlbum(r.id);
@@ -391,6 +415,7 @@ function renderStats() {
   const n = s.length;
   const top1 = s.filter(x => x.rank === 1).length;
   const top5 = s.filter(x => x.rank >= 1 && x.rank <= 5).length;
+  const auto = s.filter(x => !x.refined), auto5 = auto.filter(x => x.rank >= 1 && x.rank <= 5).length;
   const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
   const m = state.stats.multi;
   const det = m.reduce((a, x) => a + x.detected, 0), act = m.reduce((a, x) => a + x.actual, 0);
@@ -398,5 +423,6 @@ function renderStats() {
     el('div', { textContent: `Pièces confirmées : ${n}` }),
     el('div', { textContent: `1re proposition correcte : ${top1} / ${n} (${pct(top1, n)} %)` }),
     el('div', { textContent: `Dans les 5 propositions : ${top5} / ${n} (${pct(top5, n)} %) · objectif ≥ 90 % sur 50` }),
+    el('div', { textContent: `Sans préciser pays ni année : ${auto5} / ${auto.length} dans les 5 propositions` }),
     el('div', { textContent: m.length ? `Photos multi-pièces : ${m.length}, pièces détectées ${det} pour ${act} réelles` : 'Photos multi-pièces : aucune mesure' }));
 }

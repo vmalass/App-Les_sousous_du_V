@@ -1,10 +1,11 @@
-// Calcule les empreintes de reconnaissance des photos du catalogue (MobileNet v2, 8 rotations)
-// et les écrit dans embeddings.bin (int8). Même prétraitement que l'app (js/vision.js).
+// Calcule les empreintes de reconnaissance des photos du catalogue (MobileNet v2, 8 rotations,
+// un jeu par prétraitement de MODES) et les écrit dans embeddings.bin (int8).
+// Même recadrage et même prétraitement que l'app (js/vision.js, js/detect-core.js).
 import * as tf from '@tensorflow/tfjs-node';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { detectInPixels } from '../js/detect-core.js';
+import { detectInPixels, preprocess, MODES } from '../js/detect-core.js';
 
 const [catPath = 'catalogue.json', outPath = 'embeddings.bin'] = process.argv.slice(2);
 const CROP = 224, ROTATIONS = 8, DIM = 1280;
@@ -85,8 +86,9 @@ for (let i = 0; i < jobs.length; i++) {
   try {
     const img = await fetchImage(im.src);
     const c = mainCoin(img);
-    const vecs = embedBatch(Array.from({ length: ROTATIONS }, (_, r) => crop(img, c, (2 * Math.PI * r) / ROTATIONS)));
-    const q = new Int8Array(ROTATIONS * DIM);
+    const crops = Array.from({ length: ROTATIONS }, (_, r) => crop(img, c, (2 * Math.PI * r) / ROTATIONS));
+    const vecs = MODES.flatMap(mode => embedBatch(crops.map(px => preprocess(new Uint8ClampedArray(px), mode, CROP))));
+    const q = new Int8Array(MODES.length * ROTATIONS * DIM);
     vecs.forEach((v, r) => {
       let m = 0; for (const x of v) m = Math.max(m, Math.abs(x));
       for (let d = 0; d < DIM; d++) q[r * DIM + d] = Math.round((v[d] / m) * 127);
@@ -100,10 +102,11 @@ for (let i = 0; i < jobs.length; i++) {
   if ((i + 1) % 50 === 0) console.log(`${i + 1} / ${jobs.length} photos`);
 }
 
-const out = new Int8Array(rows.length * ROTATIONS * DIM);
-rows.forEach((q, i) => out.set(q, i * ROTATIONS * DIM));
+const PER = MODES.length * ROTATIONS * DIM;
+const out = new Int8Array(rows.length * PER);
+rows.forEach((q, i) => out.set(q, i * PER));
 await writeFile(outPath, Buffer.from(out.buffer));
-cat.embeddings = { file: 'embeddings.bin', model: 'mobilenet_v2_100', dim: DIM, rotations: ROTATIONS, index };
+cat.embeddings = { file: 'embeddings.bin', model: 'mobilenet_v2_100', modes: MODES, dim: DIM, rotations: ROTATIONS, index };
 await writeFile(catPath, JSON.stringify(cat));
 console.log(`${rows.length} photos indexées, ${fails} échecs, ${(out.length / 1e6).toFixed(1)} Mo.`);
 if (fails > jobs.length * 0.05) { console.error('Trop d’échecs.'); process.exit(1); }

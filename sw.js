@@ -1,5 +1,5 @@
 // Service worker : l'app marche hors ligne et se met à jour à la prochaine ouverture.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = `shell-${VERSION}`;
 const RUNTIME = 'runtime-v1';
 const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/vision.js', 'js/detect-core.js', 'js/db.js',

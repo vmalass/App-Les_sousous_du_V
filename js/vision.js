@@ -1,6 +1,7 @@
 // Détection des pièces dans une image et calcul d'empreintes (embeddings).
 // Tout se passe dans le navigateur : aucune image n'est envoyée ni enregistrée.
-import { detectInPixels } from './detect-core.js';
+import { detectInPixels, preprocess, MODES } from './detect-core.js';
+export { MODES };
 
 export const CROP = 224;          // taille d'entrée de MobileNet
 export const ROTATIONS = 8;       // rotations indexées par photo de référence
@@ -28,6 +29,17 @@ export function embed(canvas) {
   const v = t.dataSync().slice();
   t.dispose();
   return v;
+}
+
+// Empreintes d'un recadrage pour chaque prétraitement (MODES), dans cet ordre.
+export function embedModes(crop) {
+  const src = crop.getContext('2d').getImageData(0, 0, CROP, CROP);
+  return MODES.map(mode => {
+    const c = document.createElement('canvas'); c.width = c.height = CROP;
+    const d = new ImageData(preprocess(new Uint8ClampedArray(src.data), mode, CROP), CROP, CROP);
+    c.getContext('2d').putImageData(d, 0, 0);
+    return embed(c);
+  });
 }
 
 export function cosine(a, b) {
@@ -84,25 +96,19 @@ export function mainCoin(source) {
   return { cx: w / 2, cy: h / 2, r: Math.min(w, h) / 2 * 0.98 };
 }
 
-// Empreintes d'une photo de référence, à plusieurs rotations.
-export function referenceVectors(img) {
-  const { cx, cy, r } = mainCoin(img);
-  const out = [];
-  const tmp = document.createElement('canvas');
-  for (let k = 0; k < ROTATIONS; k++) {
-    cropCoin(img, cx, cy, r, (2 * Math.PI * k) / ROTATIONS, tmp);
-    out.push(embed(tmp));
-  }
-  return out;
-}
-
-// Classe les pièces du catalogue pour une empreinte donnée. index = [{id, vecs:[Float32Array]}]
-export function rank(vec, index, top = 5) {
+// Classe les pièces du catalogue. index = [{ id, modes: [[Float32Array × rotations] par mode] }],
+// q = [Float32Array par mode]. Score = somme, sur les modes, de la meilleure similarité parmi les rotations.
+export function rank(q, index, top = 5) {
   const best = new Map();
   for (const ref of index) {
-    let m = -1;
-    for (const v of ref.vecs) { const s = cosine(vec, v); if (s > m) m = s; }
-    if (!best.has(ref.id) || best.get(ref.id) < m) best.set(ref.id, m);
+    let s = 0;
+    ref.modes.forEach((vecs, m) => {
+      let mx = -1;
+      for (const v of vecs) { const c = cosine(q[m], v); if (c > mx) mx = c; }
+      s += mx;
+    });
+    s /= ref.modes.length;
+    if (!best.has(ref.id) || best.get(ref.id) < s) best.set(ref.id, s);
   }
   return [...best.entries()].sort((a, b) => b[1] - a[1]).slice(0, top).map(([id, score]) => ({ id, score }));
 }
