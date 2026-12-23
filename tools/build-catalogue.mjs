@@ -9,11 +9,16 @@ const OUT = process.argv[2] || 'catalogue.json';
 const warnings = [];
 
 async function get(url) {
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await fetch(url, { headers: { 'User-Agent': 'les-sousous-du-v catalogue builder' } });
-    if (res.status === 404) return null;
-    if (res.ok) return res.text();
-    await new Promise(r => setTimeout(r, 2000 * attempt));
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': 'les-sousous-du-v catalogue builder' } });
+      if (res.status === 404) return null;
+      if (res.ok) return res.text();
+    } catch (e) {
+      // Panne réseau passagère (DNS, connexion coupée) : on réessaie.
+      if (attempt === 5) throw e;
+    }
+    await new Promise(r => setTimeout(r, 3000 * attempt));
   }
   throw new Error('Échec du téléchargement ' + url);
 }
