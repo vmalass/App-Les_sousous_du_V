@@ -22,6 +22,7 @@ init();
 
 async function init() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  checkVersion();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
   const cat = await fetch('catalogue.json').then(r => r.json());
@@ -59,6 +60,47 @@ function bindUI() {
   $('#file-import').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAlbum(f); });
   $('#btn-stats-reset').addEventListener('click', async () => { state.stats = { scans: [], multi: [] }; await db.set('stats', state.stats); renderStats(); });
   $('#detail').addEventListener('close', onDetailClose);
+  $('#btn-maj').addEventListener('click', () => applyUpdate(true));
+  $('#btn-maj-bar').addEventListener('click', () => applyUpdate(true));
+  // Au retour dans l'app (elle reste souvent ouverte en arrière-plan sur iPhone), on revérifie.
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
+}
+
+// ---------- Mise à jour ----------
+// version.json est écrit par GitHub Actions à chaque publication.
+async function fetchVersion() {
+  const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return (await r.json()).version;
+}
+
+async function checkVersion() {
+  try {
+    const v = await fetchVersion();
+    if (!state.version) state.version = v;
+    $('#version-info').textContent = `Version installée : ${state.version}` + (v !== state.version ? ` · disponible : ${v}` : '');
+    $('#update-bar').hidden = v === state.version;
+  } catch {
+    if (!state.version) $('#version-info').textContent = 'Version : inconnue (hors ligne ?)';
+  }
+}
+
+// Récupère la dernière version (service worker compris) puis recharge l'app. L'album n'est pas touché.
+async function applyUpdate() {
+  $('#maj-status').textContent = 'Mise à jour…';
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg) {
+      await reg.update();
+      const sw = reg.installing || reg.waiting;
+      if (sw) await new Promise(res => {
+        if (sw.state === 'activated') return res();
+        sw.addEventListener('statechange', () => { if (sw.state === 'activated' || sw.state === 'redundant') res(); });
+        setTimeout(res, 60000);
+      });
+    }
+  } catch { /* hors ligne : on recharge quand même */ }
+  location.reload();
 }
 
 function show(view) {

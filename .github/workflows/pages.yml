@@ -38,6 +38,7 @@ jobs:
       - name: Préparer le site
         run: |
           mkdir _site
+          echo "{\"version\": \"$(date -u +%Y-%m-%d) $(git rev-parse --short HEAD)\"}" > _site/version.json
           cp -r index.html style.css sw.js manifest.webmanifest catalogue.json embeddings.bin js lib model icons _site/
       - uses: actions/upload-pages-artifact@v3
         with:

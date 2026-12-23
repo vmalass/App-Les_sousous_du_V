@@ -18,6 +18,10 @@
   <header class="topbar">
     <h1>Les sousous du V</h1>
     <p id="progress" class="progress"></p>
+    <div id="update-bar" class="update-bar" hidden>
+      <span>Nouvelle version disponible</span>
+      <button id="btn-maj-bar" class="primary">MAJ</button>
+    </div>
   </header>
 
   <main>
@@ -83,6 +87,11 @@
       <p>Chaque pièce confirmée après un scan est comptée ici, pour vérifier le critère : la bonne pièce dans les 5 propositions pour 45 pièces sur 50.</p>
       <div id="stats" class="stats"></div>
       <div class="row"><button id="btn-stats-reset" class="secondary">Remettre les mesures à zéro</button></div>
+
+      <h2>Mise à jour</h2>
+      <p id="version-info" class="status">Version : …</p>
+      <div class="row"><button id="btn-maj" class="primary">MAJ</button></div>
+      <p id="maj-status" class="status"></p>
 
       <h2>Catalogue</h2>
       <p id="cat-info"></p>
