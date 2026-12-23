@@ -1,44 +1,46 @@
-// Calcule les empreintes de reconnaissance des photos du catalogue (MobileNet v2, 8 rotations,
-// un jeu par prétraitement de MODES) et les écrit dans embeddings.bin (int8).
-// Même recadrage et même prétraitement que l'app (js/vision.js, js/detect-core.js).
-import * as tf from '@tensorflow/tfjs-node';
+// Calcule les empreintes de reconnaissance des photos du catalogue et les écrit dans embeddings.bin (int8).
+// Modèle : DINOv2-small (ONNX, dossier model/). Pour chaque photo : VIEWS (2 recadrages × 2 prétraitements)
+// × ROTATIONS rotations × 384 valeurs. Même recadrage et même prétraitement que l'app (js/vision.js).
+import * as ort from 'onnxruntime-node';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { detectInPixels, preprocess, MODES } from '../js/detect-core.js';
+import { CROP, VIEWS, modelInput } from '../js/detect-core.js';
 
 const [catPath = 'catalogue.json', outPath = 'embeddings.bin'] = process.argv.slice(2);
-const CROP = 224, ROTATIONS = 8, DIM = 1280;
-const EMBEDDING_NODE = 'module_apply_default/MobilenetV2/Logits/AvgPool';
+export const MODEL_FILE = 'model/dinov2-small.onnx';
+const ROTATIONS = 8, DIM = 384;
 
-const modelUrl = 'file://' + fileURLToPath(new URL('../model/model.json', import.meta.url));
-const model = await tf.loadGraphModel(modelUrl);
+const session = await ort.InferenceSession.create(fileURLToPath(new URL('../' + MODEL_FILE, import.meta.url)));
 
-function detect(img, minRadiusRatio = 0.15) {
-  const W = img.width, H = img.height;
-  const s = Math.min(1, 400 / Math.max(W, H));
-  const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
-  const c = createCanvas(w, h);
-  c.getContext('2d').drawImage(img, 0, 0, w, h);
-  return detectInPixels(c.getContext('2d').getImageData(0, 0, w, h).data, w, h, s, { minRadiusRatio });
+// Les photos BCE montrent une pièce seule sur fond blanc : le disque est la boîte des pixels non blancs.
+function refCircle(img) {
+  const c = createCanvas(img.width, img.height), g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, img.width, img.height).data;
+  const xs = [], ys = [];
+  for (let y = 0; y < img.height; y += 2) for (let x = 0; x < img.width; x += 2) {
+    const j = (y * img.width + x) * 4;
+    if (Math.min(px[j], px[j + 1], px[j + 2]) < 235) { xs.push(x); ys.push(y); }
+  }
+  if (xs.length < 100) return { cx: img.width / 2, cy: img.height / 2, r: Math.min(img.width, img.height) / 2 };
+  const q = (a, f) => { a.sort((p, r) => p - r); return a[Math.min(a.length - 1, Math.floor(f * a.length))]; };
+  const x0 = q(xs, 0.003), x1 = q(xs, 0.997), y0 = q(ys, 0.003), y1 = q(ys, 0.997);
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: Math.max(x1 - x0, y1 - y0) / 2 };
 }
 
-function mainCoin(img) {
-  const found = detect(img);
-  if (found.length) return found.reduce((a, b) => (b.r > a.r ? b : a));
-  return { cx: img.width / 2, cy: img.height / 2, r: Math.min(img.width, img.height) / 2 * 0.98 };
-}
-
-function crop(img, { cx, cy, r }, angle) {
+// Même recadrage que cropCoin() dans js/vision.js.
+function crop(img, { cx, cy, r }, angle, rf) {
   const c = createCanvas(CROP, CROP);
   const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
   g.fillStyle = 'rgb(128,128,128)';
   g.fillRect(0, 0, CROP, CROP);
   g.save();
   g.beginPath();
   g.arc(CROP / 2, CROP / 2, CROP / 2 - 1, 0, Math.PI * 2);
   g.clip();
-  const k = (CROP / 2) / r;
+  const k = (CROP / 2) / (r * rf);
   g.translate(CROP / 2, CROP / 2);
   g.rotate(angle);
   g.scale(k, k);
@@ -47,18 +49,16 @@ function crop(img, { cx, cy, r }, angle) {
   return g.getImageData(0, 0, CROP, CROP).data;
 }
 
-function embedBatch(rgbaList) {
-  return tf.tidy(() => {
-    const n = rgbaList.length;
-    const buf = new Float32Array(n * CROP * CROP * 3);
-    rgbaList.forEach((px, b) => {
-      for (let i = 0, j = 0, o = b * CROP * CROP * 3; i < CROP * CROP; i++, j += 4) {
-        buf[o + 3 * i] = px[j] / 255; buf[o + 3 * i + 1] = px[j + 1] / 255; buf[o + 3 * i + 2] = px[j + 2] / 255;
-      }
-    });
-    const x = tf.tensor4d(buf, [n, CROP, CROP, 3]);
-    const e = tf.squeeze(model.execute(x, EMBEDDING_NODE), [1, 2]);
-    return e.div(e.norm('euclidean', 1, true)).arraySync();
+async function embedBatch(inputs) {
+  const n = inputs.length, P = 3 * CROP * CROP;
+  const data = new Float32Array(n * P);
+  inputs.forEach(({ px, mode }, b) => modelInput(px, mode, data, b * P));
+  const out = await session.run({ pixel_values: new ort.Tensor('float32', data, [n, 3, CROP, CROP]) });
+  const h = out.last_hidden_state, T = h.dims[1];
+  return Array.from({ length: n }, (_, b) => {
+    const v = h.data.slice(b * T * DIM, b * T * DIM + DIM); // jeton CLS
+    let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1;
+    return v.map(x => x / s);
   });
 }
 
@@ -77,21 +77,23 @@ async function fetchImage(url) {
 }
 
 const cat = JSON.parse(await readFile(catPath, 'utf8'));
-const rows = [];       // une ligne par photo : 8 vecteurs int8
-const index = [];      // [id de la pièce, numéro de la photo]
+const PER = VIEWS.length * ROTATIONS * DIM;
+const rows = [], index = [];
 let fails = 0;
 const jobs = cat.pieces.flatMap(p => p.images.map((im, k) => ({ p, im, k })));
+const t0 = Date.now();
 for (let i = 0; i < jobs.length; i++) {
   const { p, im, k } = jobs[i];
   try {
     const img = await fetchImage(im.src);
-    const c = mainCoin(img);
-    const crops = Array.from({ length: ROTATIONS }, (_, r) => crop(img, c, (2 * Math.PI * r) / ROTATIONS));
-    const vecs = MODES.flatMap(mode => embedBatch(crops.map(px => preprocess(new Uint8ClampedArray(px), mode, CROP))));
-    const q = new Int8Array(MODES.length * ROTATIONS * DIM);
-    vecs.forEach((v, r) => {
+    const c = refCircle(img);
+    const inputs = VIEWS.flatMap(({ rf, mode }) =>
+      Array.from({ length: ROTATIONS }, (_, r) => ({ px: crop(img, c, (2 * Math.PI * r) / ROTATIONS, rf), mode })));
+    const vecs = await embedBatch(inputs);
+    const q = new Int8Array(PER);
+    vecs.forEach((v, j) => {
       let m = 0; for (const x of v) m = Math.max(m, Math.abs(x));
-      for (let d = 0; d < DIM; d++) q[r * DIM + d] = Math.round((v[d] / m) * 127);
+      for (let d = 0; d < DIM; d++) q[j * DIM + d] = Math.round((v[d] / m) * 127);
     });
     rows.push(q);
     index.push([p.id, k]);
@@ -99,14 +101,13 @@ for (let i = 0; i < jobs.length; i++) {
     fails++;
     console.log(`Photo ignorée (${p.id}) : ${e.message}`);
   }
-  if ((i + 1) % 50 === 0) console.log(`${i + 1} / ${jobs.length} photos`);
+  if ((i + 1) % 50 === 0) console.log(`${i + 1} / ${jobs.length} photos (${Math.round((Date.now() - t0) / 1000)} s)`);
 }
 
-const PER = MODES.length * ROTATIONS * DIM;
 const out = new Int8Array(rows.length * PER);
 rows.forEach((q, i) => out.set(q, i * PER));
 await writeFile(outPath, Buffer.from(out.buffer));
-cat.embeddings = { file: 'embeddings.bin', model: 'mobilenet_v2_100', modes: MODES, dim: DIM, rotations: ROTATIONS, index };
+cat.embeddings = { file: 'embeddings.bin', model: MODEL_FILE, views: VIEWS, dim: DIM, rotations: ROTATIONS, index };
 await writeFile(catPath, JSON.stringify(cat));
 console.log(`${rows.length} photos indexées, ${fails} échecs, ${(out.length / 1e6).toFixed(1)} Mo.`);
 if (fails > jobs.length * 0.05) { console.error('Trop d’échecs.'); process.exit(1); }

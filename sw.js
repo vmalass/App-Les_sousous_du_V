@@ -1,10 +1,12 @@
 // Service worker : l'app marche hors ligne et se met à jour à la prochaine ouverture.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `shell-${VERSION}`;
 const RUNTIME = 'runtime-v1';
 const FILES = ['./', 'index.html', 'style.css', 'js/app.js', 'js/vision.js', 'js/detect-core.js', 'js/db.js',
   'catalogue.json', 'embeddings.bin', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'lib/tf.min.js', 'lib/mobilenet.min.js', 'model/model.json', 'model/group1-shard1of4', 'model/group1-shard2of4', 'model/group1-shard3of4', 'model/group1-shard4of4'];
+  'lib/ort.wasm.min.js', 'lib/ort-wasm-simd-threaded.mjs', 'lib/ort-wasm-simd-threaded.wasm', 'model/dinov2-small.onnx'];
+// Gros fichiers qui ne changent pas (bibliothèque, modèle) : servis depuis le cache sans revérifier.
+const IMMUTABLE = /\/(lib|model)\//;
 // Photos du catalogue (site de la BCE), mises en cache après le premier chargement.
 const RUNTIME_HOSTS = ['www.ecb.europa.eu', 'ecb.europa.eu'];
 
@@ -22,7 +24,12 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin === location.origin) {
+  if (url.origin === location.origin && IMMUTABLE.test(url.pathname)) {
+    e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => hit || fetch(req).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(req, copy)); }
+      return res;
+    })));
+  } else if (url.origin === location.origin) {
     // Réseau d'abord (pour recevoir les mises à jour), cache si hors ligne.
     e.respondWith(fetch(req).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(SHELL).then(c => c.put(req, copy)); }

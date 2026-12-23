@@ -10,16 +10,22 @@ Statut : **prototype**. Le catalogue couvre toutes les pièces de 1 € et 2 €
 2. Bouton Partager → « Sur l'écran d'accueil ».
 3. Ouvrir l'app depuis l'écran d'accueil, aller dans « Scanner » et autoriser la caméra.
 
-La première ouverture télécharge le modèle de reconnaissance (environ 14 Mo) et les empreintes du catalogue (environ 7 Mo) ; ensuite la reconnaissance fonctionne hors ligne. Les photos de l'album s'affichent depuis le site de la BCE et restent en cache une fois vues. Les mises à jour arrivent à la prochaine ouverture avec internet.
+La première ouverture télécharge le modèle de reconnaissance (environ 25 Mo), le moteur de calcul (environ 15 Mo) et les empreintes du catalogue (environ 8 Mo) ; ensuite la reconnaissance fonctionne hors ligne. Les photos de l'album s'affichent depuis le site de la BCE et restent en cache une fois vues. Les mises à jour arrivent à la prochaine ouverture avec internet.
 
 ## Fonctionnement
 
 - **Scanner une pièce** : caméra avec un cercle guide, puis 5 propositions.
-- **Photo de plusieurs pièces** : une photo d'une dizaine de pièces posées sur un fond uni, **légèrement espacées**. Chaque pièce est détectée, identifiée, puis confirmée dans une liste.
+- **Photo de plusieurs pièces** : une photo de plusieurs dizaines de pièces **légèrement espacées**, prise d'au-dessus (un fond texturé comme du béton convient). Chaque pièce est détectée, identifiée, puis confirmée dans une liste. Les pièces coupées par le bord de la photo sont ignorées.
 - **Album** : filtres par pays, valeur, type (courante / commémorative), possédée / manquante, recherche par thème.
 - **Réglages** : export / import de l'album (fichier JSON) et mesures du prototype.
 
-Reconnaissance : détection des disques par analyse de couleur et de contours (`js/detect-core.js`), puis comparaison d'empreintes calculées par MobileNet v2 (TensorFlow.js) avec celles des photos du catalogue, indexées en 8 rotations.
+Reconnaissance (`js/detect-core.js`, `js/vision.js`) :
+
+1. détection des pièces par transformée de Hough (cercles), vérifiée par la régularité du contour ;
+2. valeur (1 € ou 2 €) devinée d'après la couleur : centre doré et anneau argenté pour 2 €, l'inverse pour 1 € ;
+3. empreintes calculées par DINOv2-small (onnxruntime-web) sur le centre de la pièce, recadré à 74 % et 62 % du rayon, en couleur et en gris égalisé ; comparaison avec les photos du catalogue indexées en 8 rotations.
+
+Mesure du 23/12/2026 sur 67 pièces réelles photographiées sur du béton (4 photos de 20 à 35 pièces), bonne pièce dans les 5 propositions : 18/67 avec l'ancien modèle MobileNet, 47/67 avec DINOv2 sans aucune indication, 61/67 en précisant le pays.
 
 ## Catalogue et publication
 
@@ -42,4 +48,5 @@ Nul : dépôt public et GitHub Pages gratuits, aucun serveur, aucune API payante
 ## Crédits et licences
 
 - Liste des pièces et photos : site de la Banque centrale européenne. Les photos ne sont pas copiées dans ce dépôt : l'app les affiche depuis le site de la BCE. Usage personnel.
-- TensorFlow.js et le modèle MobileNet v2 (`lib/`, `model/`) : Google, licence Apache 2.0.
+- onnxruntime-web (`lib/`) : Microsoft, licence MIT.
+- Modèle DINOv2-small (`model/`, version ONNX quantifiée de onnx-community/dinov2-small) : Meta, licence Apache 2.0.
